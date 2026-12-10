@@ -1,8 +1,11 @@
 -- language: Luau, file: Nulladonis.lua, target: Roblox client
--- Adonis client neutralizer — kill scripts, detectors, LogService hooks, Kick, detection remotes.
--- load like adoniscries:
---   loadstring(game:HttpGet("https://raw.githubusercontent.com/YOUR_USER/YOUR_REPO/main/Nulladonis.lua"))()
--- run this BEFORE Ascent.
+-- Adonis client neutralizer — must run BEFORE any other script.
+-- load:
+--   loadstring(game:HttpGet("https://raw.githubusercontent.com/driffiti/Adonis/refs/heads/main/Nulladonis.lua"))()
+--
+-- Error 267 "Adonis :: Communication following disconnect" = server kick after a
+-- client report. Client Kick hooks alone are not enough — the detection FireServer
+-- must die, and Adonis LocalScripts must never finish their check.
 
 local env = (getgenv and getgenv()) or _G
 if env.__Nulladonis then return end
@@ -12,6 +15,8 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local LogService = game:GetService("LogService")
 local CoreGui = game:GetService("CoreGui")
+local StarterGui = game:GetService("StarterGui")
+local ScriptContext = game:GetService("ScriptContext")
 local lp = Players.LocalPlayer
 
 local function lowerName(o)
@@ -19,22 +24,37 @@ local function lowerName(o)
 	return ok and n or ""
 end
 
+local function lowerStr(s)
+	return tostring(s or ""):lower()
+end
+
 local function looksAdonis(o)
 	local n = lowerName(o)
 	if n == "" then return false end
-	return n:find("adonis", 1, true)
-		or n:find("clientadmin", 1, true)
-		or n:find("adonisclient", 1, true)
-		or n == "ac_client"
-		or n:find("anti-cheat", 1, true)
-		or n:find("anticheat", 1, true)
-		or n:find("adonis_loader", 1, true)
-		or n:find("adonisclientmain", 1, true)
-		or n:find("client_main", 1, true) and n:find("adon", 1, true)
+	if n:find("adonis", 1, true) then return true end
+	if n:find("clientadmin", 1, true) then return true end
+	if n:find("adonisclient", 1, true) then return true end
+	if n == "ac_client" or n == "client_main" then return true end
+	if n:find("anti-cheat", 1, true) or n:find("anticheat", 1, true) then return true end
+	if n:find("adonis_loader", 1, true) or n:find("adonisclientmain", 1, true) then return true end
+	-- common Adonis folder / event names
+	if n == "adonis_events" or n == "adonis_files" or n == "adonis_loader" then return true end
+	if n:find("processremote", 1, true) then return true end
+	return false
 end
 
--- block client Kick (primary Adonis enforcement path)
-pcall(function()
+local function parentLooksAdonis(inst)
+	local p = inst
+	for _ = 1, 6 do
+		if not p then return false end
+		if looksAdonis(p) then return true end
+		p = p.Parent
+	end
+	return false
+end
+
+-- ── Kick (client path) ──────────────────────────────────────────────────────
+local function blockKick()
 	if not (hookfunction and newcclosure) then return end
 	local function noop() return nil end
 	pcall(function()
@@ -42,31 +62,63 @@ pcall(function()
 		if type(k) == "function" then hookfunction(k, newcclosure(noop)) end
 	end)
 	pcall(function()
-		if typeof(lp.Kick) == "function" then
-			hookfunction(lp.Kick, newcclosure(noop))
-		end
+		-- method form on some executors
+		hookfunction(Players.Kick, newcclosure(noop))
 	end)
-end)
+end
+blockKick()
 
--- drop Adonis detection remotes only — leave MainGameEvent / ShootGun alone
-local DROP = { kick = true, ban = true, crash = true, detect = true, exploit = true, log = true, cheat = true, bye = true, error = true, punish = true, mute = true }
+-- ── Drop detection traffic ───────────────────────────────────────────────────
+-- Adonis ProcessRemote payloads often look like:
+--   FireServer("Detected", reason) | FireServer({Mode="Detect", ...}) | command tables
+local DROP_WORDS = {
+	"kick", "ban", "crash", "detect", "exploit", "log", "cheat", "bye", "error",
+	"punish", "mute", "kill", "crashclient", "clientcheck", "antispy", "antiidle",
+	"hookmetamethod", "getrawmetatable", "namecall", "syn", "executor", "inject",
+	"tamper", "speed", "teleport", "noclip", "fly",
+}
+
+local function blobHasDrop(blob)
+	for _, w in ipairs(DROP_WORDS) do
+		if blob:find(w, 1, true) then return true end
+	end
+	return false
+end
+
 local function shouldDrop(self, args)
 	local n = lowerName(self)
-	local parent = ""
-	pcall(function() parent = lowerName(self.Parent) end)
-	local adonis = n:find("adonis", 1, true)
-		or parent:find("adonis", 1, true)
+	local under = parentLooksAdonis(self)
+	local adonisRemote = under
+		or n:find("adonis", 1, true)
 		or n:find("processremote", 1, true)
-		or n:find("admin", 1, true) and parent:find("adon", 1, true)
-	if not adonis then return false end
-	local blob = ""
-	for i = 1, math.min(#args, 8) do
-		blob = blob .. " " .. tostring(args[i]):lower()
+		or n:find("remoteevent", 1, true) and under
+		or n == "remote"
+		or n == "_remote"
+		or n == "a_remote"
+
+	-- never touch real game combat remotes
+	if n == "maingameevent" or n == "mainremoteevent" or n:find("shoot", 1, true) then
+		return false
 	end
-	if blob == "" or blob == " " then return true end
-	for k in pairs(DROP) do
-		if blob:find(k, 1, true) then return true end
+
+	if not adonisRemote then
+		-- still drop if first arg is an obvious detect command
+		local a1 = args[1]
+		if type(a1) == "string" then
+			local s = lowerStr(a1)
+			if s:find("detect", 1, true) or s == "kick" or s == "ban" or s == "log" then
+				return true
+			end
+		elseif type(a1) == "table" then
+			local mode = lowerStr(a1.Mode or a1.mode or a1.Command or a1.command or a1.Action or a1.action)
+			if mode:find("detect", 1, true) or mode == "kick" or mode == "ban" or mode == "log" then
+				return true
+			end
+		end
+		return false
 	end
+
+	-- under Adonis: drop everything by default (gameplay is not on these remotes)
 	return true
 end
 
@@ -74,10 +126,11 @@ if hookmetamethod and newcclosure and getnamecallmethod then
 	local old
 	old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 		local method = getnamecallmethod()
-		if method == "Kick" or method == "kick" then
+		local m = type(method) == "string" and method:lower() or ""
+		if m == "kick" then
 			return nil
 		end
-		if method == "FireServer" or method == "InvokeServer" then
+		if m == "fireserver" or m == "invokeserver" or m == "fire" or m == "invoke" then
 			local args = { ... }
 			local drop = false
 			pcall(function() drop = shouldDrop(self, args) end)
@@ -87,16 +140,37 @@ if hookmetamethod and newcclosure and getnamecallmethod then
 	end))
 end
 
--- Adonis reads LogService.MessageOut for executor noise
+-- also hook Instance:FireServer / InvokeServer via __index if available
 pcall(function()
-	if not getconnections then return end
-	for _, c in ipairs(getconnections(LogService.MessageOut)) do
-		pcall(function() c:Disable() end)
-		pcall(function() c:Disconnect() end)
-	end
+	if not (hookmetamethod and newcclosure) then return end
+	local oldIndex
+	oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+		local k = type(key) == "string" and key:lower() or ""
+		if k == "kick" and self == lp then
+			return function() end
+		end
+		return oldIndex(self, key)
+	end))
 end)
 
--- stub detector tables in GC
+-- ── LogService / ScriptContext (executor + error telemetry) ──────────────────
+local function killConns(signal)
+	if not (getconnections and signal) then return end
+	pcall(function()
+		for _, c in ipairs(getconnections(signal)) do
+			pcall(function() c:Disable() end)
+			pcall(function() c:Disconnect() end)
+		end
+	end)
+end
+
+pcall(function() killConns(LogService.MessageOut) end)
+pcall(function() killConns(LogService.MessageOut) end) -- twice; some executors rebind
+pcall(function()
+	if ScriptContext.Error then killConns(ScriptContext.Error) end
+end)
+
+-- ── GC detector tables ───────────────────────────────────────────────────────
 local function stubDetectors()
 	if not getgc then return end
 	pcall(function()
@@ -108,6 +182,7 @@ local function stubDetectors()
 					or rawget(obj, "Detection") ~= nil
 					or rawget(obj, "Detectors") ~= nil
 					or rawget(obj, "Checks") ~= nil
+					or rawget(obj, "Runtimes") ~= nil
 				if hit then
 					for k, v in pairs(obj) do
 						if type(v) == "function" then
@@ -121,6 +196,8 @@ local function stubDetectors()
 					end
 					if type(rawget(obj, "Detectors")) == "table" then table.clear(obj.Detectors) end
 					if type(rawget(obj, "Checks")) == "table" then table.clear(obj.Checks) end
+					if type(rawget(obj, "Runtimes")) == "table" then table.clear(obj.Runtimes) end
+					if rawget(obj, "Detected") ~= nil then obj.Detected = function() end end
 				end
 			end
 		end
@@ -128,15 +205,20 @@ local function stubDetectors()
 end
 stubDetectors()
 
+-- ── Kill Adonis client instances ─────────────────────────────────────────────
 local function neuter(inst)
-	if not looksAdonis(inst) then return end
+	if not inst or not looksAdonis(inst) then return end
 	if inst:IsA("LocalScript") or inst:IsA("Script") then
 		pcall(function() inst.Disabled = true end)
-	end
-	if inst:IsA("ScreenGui") or inst:IsA("LocalScript") or inst:IsA("ModuleScript") then
 		pcall(function() inst:Destroy() end)
+	elseif inst:IsA("ModuleScript") then
+		pcall(function() inst:Destroy() end)
+	elseif inst:IsA("ScreenGui") or inst:IsA("BillboardGui") then
+		pcall(function() inst:Destroy() end)
+	elseif inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") or inst:IsA("BindableEvent") then
+		-- leave the instance so the server doesn't respawn the tree, but
+		-- FireServer is already dropped by namecall for Adonis parents
 	end
-	-- Folder under RS left alone so server doesn't respawn-loop missing modules
 end
 
 local function sweep(root)
@@ -149,42 +231,52 @@ local function sweep(root)
 end
 
 local function fullPass()
+	pcall(blockKick)
+	pcall(stubDetectors)
+	pcall(function() killConns(LogService.MessageOut) end)
+
 	local ps = lp:FindFirstChild("PlayerScripts")
 	local pg = lp:FindFirstChild("PlayerGui")
 	sweep(ps)
-	if pg then
-		for _, g in ipairs(pg:GetChildren()) do
-			if looksAdonis(g) then pcall(function() g:Destroy() end) end
-		end
-	end
+	sweep(pg)
+	pcall(function() sweep(CoreGui) end)
+	pcall(function() sweep(StarterGui) end)
+
+	-- RS Adonis trees: disable scripts, do not delete root folders
 	pcall(function()
-		if getnilinstances then
-			for _, d in ipairs(getnilinstances()) do
-				if looksAdonis(d) then
-					pcall(function() d:Destroy() end)
-					pcall(function() if d:IsA("LocalScript") then d.Disabled = true end end)
-				end
+		for _, d in ipairs(RS:GetDescendants()) do
+			if looksAdonis(d) and (d:IsA("LocalScript") or d:IsA("ModuleScript")) then
+				pcall(function() d:Destroy() end)
 			end
 		end
 	end)
-	pcall(function()
-		for _, d in ipairs(CoreGui:GetChildren()) do
-			if looksAdonis(d) then pcall(function() d:Destroy() end) end
-		end
-	end)
-	stubDetectors()
+
+	if getnilinstances then
+		pcall(function()
+			for _, d in ipairs(getnilinstances()) do
+				if typeof(d) == "Instance" and looksAdonis(d) then
+					pcall(function()
+						if d:IsA("LocalScript") then d.Disabled = true end
+						d:Destroy()
+					end)
+				end
+			end
+		end)
+	end
 end
 
 fullPass()
+
+-- continuous
 task.spawn(function()
-	while task.wait(1.25) do
+	while task.wait(0.9) do
 		pcall(fullPass)
 	end
 end)
 
--- ChildAdded watch on PlayerScripts / PlayerGui
+-- live spawn
 pcall(function()
-	local ps = lp:WaitForChild("PlayerScripts", 10)
+	local ps = lp:FindFirstChild("PlayerScripts") or lp:WaitForChild("PlayerScripts", 5)
 	if ps then
 		ps.DescendantAdded:Connect(function(d)
 			task.defer(function() neuter(d) end)
@@ -192,12 +284,19 @@ pcall(function()
 	end
 end)
 pcall(function()
-	local pg = lp:WaitForChild("PlayerGui", 10)
+	local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 5)
 	if pg then
-		pg.ChildAdded:Connect(function(g)
-			if looksAdonis(g) then task.defer(function() pcall(function() g:Destroy() end) end) end
+		pg.DescendantAdded:Connect(function(d)
+			task.defer(function() neuter(d) end)
 		end)
 	end
 end)
+pcall(function()
+	RS.DescendantAdded:Connect(function(d)
+		if looksAdonis(d) and (d:IsA("LocalScript") or d:IsA("ModuleScript")) then
+			task.defer(function() pcall(function() d:Destroy() end) end)
+		end
+	end)
+end)
 
-print("[Nulladonis] client neutralizer live")
+print("[Nulladonis] live — detection remotes dropped, client scripts neutered")
