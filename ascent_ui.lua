@@ -324,7 +324,9 @@ local function migrateConfigs()
 	end)
 end
 local function mouse()
-	return UIS:GetMouseLocation() + root.AbsolutePosition
+	-- GetMouseLocation is already viewport space, same as GuiObject.AbsolutePosition.
+	-- Adding root.AbsolutePosition shifted every slider/drag so range never tracked the cursor.
+	return UIS:GetMouseLocation()
 end
 
 local function isPress(input)
@@ -408,14 +410,13 @@ end
 
 local function shine(parent, z, line)
 	z = z or 20
-	-- holder sits flush on the top edge so no dark gap appears above the white line
-	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = true,
-		Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, -6), ZIndex = z}, parent)
-	if line ~= false then
-		-- solid cover strip kills any black/border pixel above the soft line
-		local cover = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 6), BackgroundTransparency = 0.35})
-		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 6)})
-		fade(top, {{0, 0.45}, {0.12, 0.22}, {0.5, 0.08}, {0.88, 0.22}, {1, 0.45}})
+	-- no 1px cover/top line (that was the black bar). holder does not clip, and sits inside the parent
+	-- so the glint is not cut off by a negative offset.
+	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = false,
+		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
+	if line == true then
+		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0), BackgroundTransparency = 0.85})
+		fade(top, {{0, 0.7}, {0.5, 0.35}, {1, 0.7}})
 	end
 	local spots = {}
 	onFrame(function(t)
@@ -1616,40 +1617,33 @@ local function segmentDistance(x, y, a, b)
 	return math.sqrt((x - a.X - dx * t) ^ 2 + (y - a.Y - dy * t) ^ 2)
 end
 
--- accent triangle with a dark outline; the tip is the click point
+-- fill only — no dark outline (menu cursor is the default arrow, borderless)
 local function pointer(shape)
 	local a, b, c = Vector2.new(0.5, 0.5), Vector2.new(16.5, 6.5), Vector2.new(6.5, 16.5)
-	for py = -1, 18 do
-		local runs = {}
-		for px = -1, 18 do
-			local fill, edge = 0, 0
+	for py = 0, 16 do
+		local run
+		local function flush()
+			if not run then return end
+			frame(shape, "Accent", {Position = UDim2.fromOffset(run.x, py), Size = UDim2.fromOffset(run.w, 1),
+				BackgroundTransparency = 1 - run.cover / 16})
+			run = nil
+		end
+		for px = 0, 16 do
+			local fill = 0
 			for sy = 0, 3 do
 				for sx = 0, 3 do
 					local x, y = px + (sx + 0.5) / 4, py + (sy + 0.5) / 4
-					if math.min(segmentDistance(x, y, a, b), segmentDistance(x, y, b, c), segmentDistance(x, y, c, a)) <= 0.8 then
-						edge += 1
-					elseif insideTriangle(x, y, a, b, c) then
-						fill += 1
-					end
+					if insideTriangle(x, y, a, b, c) then fill += 1 end
 				end
 			end
-			for _, part in ipairs({{"Accent", fill}, {"Stroke", edge}}) do
-				if part[2] > 0 then
-					local last = runs[part[1]]
-					if last and last.cover == part[2] and last.x + last.width == px then
-						last.width += 1
-					else
-						last = {key = part[1], cover = part[2], x = px, width = 1}
-						runs[part[1]] = last
-						table.insert(runs, last)
-					end
-				end
+			if fill > 0 and run and run.cover == fill and run.x + run.w == px then
+				run.w += 1
+			else
+				flush()
+				if fill > 0 then run = {x = px, w = 1, cover = fill} end
 			end
 		end
-		for _, run in ipairs(runs) do
-			frame(shape, run.key, {Position = UDim2.fromOffset(run.x, py), Size = UDim2.fromOffset(run.width, 1),
-				BackgroundTransparency = 1 - run.cover / 16})
-		end
+		flush()
 	end
 end
 
@@ -2009,7 +2003,7 @@ function Library:CreateWindow(config)
 	-- indicator height matches tabBar so side lines join the page border with no overhang
 	local indicator = frame(tabBar, "Page", {Size = UDim2.new(0, 0, 0, 20), Visible = false})
 	cap(indicator, 20, "Page")
-	local pageArea = frame(main, "Page", {Position = UDim2.fromOffset(8, 48), Size = UDim2.new(1, -16, 1, -56), ClipsDescendants = true})
+	local pageArea = frame(main, "Page", {Position = UDim2.fromOffset(8, 48), Size = UDim2.new(1, -16, 1, -56), ClipsDescendants = false})
 	stroke(pageArea)
 
 	local window = {Main = main, Tabs = {}, Current = nil, Visible = true}
@@ -2128,8 +2122,9 @@ function Library:CreateWindow(config)
 		function tab:Section(opts)
 			local fixed = opts.Height
 			local box = frame(columns[opts.Side or "Left"], "Section", {Size = UDim2.new(1, 0, 0, fixed or 0), LayoutOrder = order(),
-				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y})
+				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y, ClipsDescendants = false})
 			stroke(box)
+			shine(box, 6, false)
 			if fixed then
 				local sections = tab.Fixed[opts.Side or "Left"]
 				table.insert(sections, {box = box, base = fixed})
@@ -2237,7 +2232,7 @@ function Library:CreateWindow(config)
 		cursor.Visible = false
 	end
 	local function updateCursor()
-		if not (window.Visible and Library.CustomCursor and UIS.MouseEnabled) then return Library._restoreCursor() end
+		if not (Library.CustomCursor and UIS.MouseEnabled) then return Library._restoreCursor() end
 		if previousIcon == nil then previousIcon = UIS.MouseIconEnabled end
 		UIS.MouseIconEnabled = false -- repeated every frame, since many games turn it back on
 		local at = UIS:GetMouseLocation()
