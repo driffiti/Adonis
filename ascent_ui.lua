@@ -324,9 +324,7 @@ local function migrateConfigs()
 	end)
 end
 local function mouse()
-	-- GetMouseLocation is already viewport space, same as GuiObject.AbsolutePosition.
-	-- Adding root.AbsolutePosition shifted every slider/drag so range never tracked the cursor.
-	return UIS:GetMouseLocation()
+	return UIS:GetMouseLocation() + root.AbsolutePosition
 end
 
 local function isPress(input)
@@ -410,13 +408,14 @@ end
 
 local function shine(parent, z, line)
 	z = z or 20
-	-- no 1px cover/top line (that was the black bar). holder does not clip, and sits inside the parent
-	-- so the glint is not cut off by a negative offset.
-	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = false,
-		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
-	if line == true then
-		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0), BackgroundTransparency = 0.85})
-		fade(top, {{0, 0.7}, {0.5, 0.35}, {1, 0.7}})
+	-- holder sits flush on the top edge so no dark gap appears above the white line
+	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = true,
+		Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, -6), ZIndex = z}, parent)
+	if line ~= false then
+		-- solid cover strip kills any black/border pixel above the soft line
+		local cover = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 6), BackgroundTransparency = 0.35})
+		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 6)})
+		fade(top, {{0, 0.45}, {0.12, 0.22}, {0.5, 0.08}, {0.88, 0.22}, {1, 0.45}})
 	end
 	local spots = {}
 	onFrame(function(t)
@@ -2010,7 +2009,7 @@ function Library:CreateWindow(config)
 	-- indicator height matches tabBar so side lines join the page border with no overhang
 	local indicator = frame(tabBar, "Page", {Size = UDim2.new(0, 0, 0, 20), Visible = false})
 	cap(indicator, 20, "Page")
-	local pageArea = frame(main, "Page", {Position = UDim2.fromOffset(8, 48), Size = UDim2.new(1, -16, 1, -56), ClipsDescendants = false})
+	local pageArea = frame(main, "Page", {Position = UDim2.fromOffset(8, 48), Size = UDim2.new(1, -16, 1, -56), ClipsDescendants = true})
 	stroke(pageArea)
 
 	local window = {Main = main, Tabs = {}, Current = nil, Visible = true}
@@ -2129,9 +2128,8 @@ function Library:CreateWindow(config)
 		function tab:Section(opts)
 			local fixed = opts.Height
 			local box = frame(columns[opts.Side or "Left"], "Section", {Size = UDim2.new(1, 0, 0, fixed or 0), LayoutOrder = order(),
-				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y, ClipsDescendants = false})
+				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y})
 			stroke(box)
-			shine(box, 6, false)
 			if fixed then
 				local sections = tab.Fixed[opts.Side or "Left"]
 				table.insert(sections, {box = box, base = fixed})
@@ -2239,7 +2237,7 @@ function Library:CreateWindow(config)
 		cursor.Visible = false
 	end
 	local function updateCursor()
-		if not (Library.CustomCursor and UIS.MouseEnabled) then return Library._restoreCursor() end
+		if not (window.Visible and Library.CustomCursor and UIS.MouseEnabled) then return Library._restoreCursor() end
 		if previousIcon == nil then previousIcon = UIS.MouseIconEnabled end
 		UIS.MouseIconEnabled = false -- repeated every frame, since many games turn it back on
 		local at = UIS:GetMouseLocation()
