@@ -1,10 +1,12 @@
 -- language: Luau, file: quietroom.lua
 -- Companion to Nulladonis. Safe to load second. Never destroys Adonis scripts.
 --
--- Fix vs previous version: reuses Nulladonis's shared getgc(true) cache
--- (env.__GCScan) instead of taking its own full heap snapshot, and the
--- stub pass is chunked with task.wait() so a 2.5s full-heap walk doesn't
--- stall frames on a large Adonis server.
+-- Shares Nulladonis's getgc(true) cache (env.__GCScan) instead of taking
+-- its own full heap snapshot. The first pass is synchronous for the same
+-- reason as Nulladonis: it has to finish before Ascent's __namecall hook
+-- goes live, or Adonis's namecallInstance detector catches the hook
+-- before the detector tables are stubbed (Error 267 kick). Only the
+-- periodic refresh loop is chunked.
 
 local env = (getgenv and getgenv()) or _G
 if env.__Quietroom then return end
@@ -34,7 +36,7 @@ local function sharedGC(maxAge)
 	if not getgc then return nil end
 	local now = os.clock()
 	local cache = env.__GCScan
-	if cache.list and (now - cache.time) < (maxAge or 1) then
+	if cache.list and (now - cache.time) < (maxAge or 5) then
 		return cache.list
 	end
 	local ok, list = pcall(getgc, true)
@@ -42,6 +44,29 @@ local function sharedGC(maxAge)
 	cache.list, cache.time = list, now
 	return list
 end
+
+-- soft GC stub only (Detected is owned by Nulladonis)
+local function processOne(obj)
+	if type(obj) == "table" then
+		local dets = rawget(obj, "Detectors")
+		if type(dets) == "table" then
+			for k, v in pairs(dets) do
+				if type(v) == "function" then dets[k] = function() return false end end
+			end
+		end
+	end
+end
+
+-- Synchronous first pass — reuses Nulladonis's cache from moments ago,
+-- so this costs nothing extra if it's still within the shared window.
+local function stub()
+	local list = sharedGC(5)
+	if not list then return end
+	for _, obj in ipairs(list) do
+		pcall(processOne, obj)
+	end
+end
+pcall(stub)
 
 local function chunkedEach(list, fn, perStep)
 	if not list then return end
@@ -58,31 +83,11 @@ local function chunkedEach(list, fn, perStep)
 	end
 end
 
--- soft GC stub only (Detected is owned by Nulladonis)
-local function stub()
-	-- small maxAge so it still re-checks periodically, but shares the
-	-- snapshot with Nulladonis if one was just taken
-	local list = sharedGC(2)
-	chunkedEach(list, function(obj)
-		if type(obj) == "table" then
-			local dets = rawget(obj, "Detectors")
-			if type(dets) == "table" then
-				for k, v in pairs(dets) do
-					if type(v) == "function" then dets[k] = function() return false end end
-				end
-			end
-		end
-	end)
-end
-
 task.spawn(function()
-	pcall(stub)
-end)
-
--- was every 2.5s doing a full untracked heap walk; now shares the cache
--- and is chunked, so the interval can stay tight without hitching frames
-task.spawn(function()
-	while task.wait(5) do pcall(stub) end
+	while task.wait(5) do
+		local list = sharedGC(1)
+		chunkedEach(list, processOne)
+	end
 end)
 
 return true
