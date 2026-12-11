@@ -145,7 +145,9 @@ local function installDetectedHook()
 	return true
 end
 
-pcall(installDetectedHook)
+if not env.__NulladonisDetectedHooked then
+	if pcall(installDetectedHook) then env.__NulladonisDetectedHooked = true end
+end
 
 -- also blank detector tables / Anti.Detectors entries continuously
 local function neuterTables()
@@ -250,8 +252,10 @@ end)
 
 -- refresh Detected + tables; Adonis may rebuild after load
 task.spawn(function()
-	while task.wait(1.5) do
-		pcall(installDetectedHook)
+	while task.wait(5) do
+		if not env.__NulladonisDetectedHooked then
+			if pcall(installDetectedHook) then env.__NulladonisDetectedHooked = true end
+		end
 		pcall(neuterTables)
 		pcall(function()
 			if getconnections then
