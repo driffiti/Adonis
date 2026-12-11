@@ -84,7 +84,7 @@ local function chunkedEach(list, fn, perStep)
 end
 
 task.spawn(function()
-	while task.wait(5) do
+	while task.wait(30) do
 		local list = sharedGC(1)
 		chunkedEach(list, processOne)
 	end
