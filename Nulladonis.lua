@@ -1,5 +1,5 @@
 -- language: Luau, file: Nulladonis.lua, target: Roblox client
--- Adonis soft shield — IndexInstanceDetector safe.
+-- Adonis soft shield, IndexInstanceDetector safe.
 -- load BEFORE other scripts:
 --   loadstring(game:HttpGet("https://raw.githubusercontent.com/driffiti/Adonis/main/Nulladonis.lua"))()
 --
