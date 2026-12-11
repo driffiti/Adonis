@@ -393,15 +393,15 @@ local function onScreen(o)
 	return o ~= nil
 end
 
--- a soft glint made of 1px strips, each fading out sideways (bigger + brighter)
+-- a soft glint made of 1px strips, centred on the line itself so it reads as
+-- one moving bright spot on a line, not a separate floating glow
 local function glint(holder, z)
 	local s = frame(holder, nil, {Size = UDim2.fromOffset(56, 15), ZIndex = z})
 	for dy = -4, 4 do
 		local strength = math.exp(-(dy * dy) / 3.2) * 0.95
 		local width = math.floor(12 + 14 * strength) * 2
-		local strip = frame(s, "Shine", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 7 + dy),
+		local strip = frame(s, "Shine", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, dy),
 			Size = UDim2.fromOffset(width, 1), ZIndex = z})
-		-- lower peak = brighter (less transparent)
 		local peak = 1 - 0.9 * strength
 		fade(strip, {{0, 1}, {0.18, 1 - (1 - peak) * 0.5}, {0.5, peak}, {0.82, 1 - (1 - peak) * 0.5}, {1, 1}})
 	end
@@ -410,13 +410,11 @@ end
 
 local function shine(parent, z, line)
 	z = z or 20
-	-- no 1px cover/top line (that was the black bar). holder does not clip, and sits inside the parent
-	-- so the glint is not cut off by a negative offset.
 	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = false,
 		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
-	if line == true then
-		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0), BackgroundTransparency = 0.85})
-		fade(top, {{0, 0.7}, {0.5, 0.35}, {1, 0.7}})
+	if line ~= false then
+		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0)})
+		fade(top, {{0, 0.75}, {0.5, 0.08}, {1, 0.75}})
 	end
 	local spots = {}
 	onFrame(function(t)
@@ -431,6 +429,7 @@ local function shine(parent, z, line)
 		end
 	end)
 end
+Library._shine = shine
 
 -- rounded tab shape: the glowing top edge bends down round both corners and fades away
 -- carefully sized so the side lines meet the page border with no overhang
@@ -1617,7 +1616,7 @@ local function segmentDistance(x, y, a, b)
 	return math.sqrt((x - a.X - dx * t) ^ 2 + (y - a.Y - dy * t) ^ 2)
 end
 
--- fill only — no dark outline (menu cursor is the default arrow, borderless)
+-- fill only, no dark outline
 local function pointer(shape)
 	local a, b, c = Vector2.new(0.5, 0.5), Vector2.new(16.5, 6.5), Vector2.new(6.5, 16.5)
 	for py = 0, 16 do
@@ -2087,6 +2086,7 @@ function Library:CreateWindow(config)
 		opts = opts or {}
 		local tab = {Index = #self.Tabs + 1, Columns = {}, Fixed = {Left = {}, Right = {}}, Right = opts.Right == true}
 		tab.Button = button(tabBar, nil, {ZIndex = 4})
+		shine(tab.Button, 5, true)
 		local over = false
 		local text, apply = label(tab.Button, tabName, function()
 			if window.Current == tab then return Theme.Text end
