@@ -1,20 +1,6 @@
--- language: Luau, file: Nulladonis.lua, target: Roblox client
--- Minimal Adonis soft shield — no heavy getgc, no second namecall stack.
--- Ascent owns __namecall for combat. This file only:
---   * blocks client Kick
---   * soft-stubs detector tables once
---   * silences LogService.MessageOut connections
---   * never Destroy/Disable Adonis scripts (avoids Error 267)
---
--- getgc(true) is scanned once and shared (env.__GCScan) across
--- Nulladonis/quietroom/Ascent instead of each file walking the whole
--- heap on its own — that's what was causing the multi-second freeze.
--- The FIRST pass runs synchronously (not deferred, not chunked): Ascent
--- installs its __namecall hook shortly after this file returns, and
--- Adonis's namecallInstance detector will catch that hook on the very
--- next check if the detector tables haven't been neutered yet. Only
--- the periodic background refresh (every 30s, long after the hook is
--- already stable) is safe to chunk.
+-- language: Luau, file: Nulladonis.lua
+-- Soft Adonis shield. Kick + log first. getgc neuter is DEFERRED so inject
+-- does not freeze on large heaps. Ascent installs namecall after one frame.
 
 local env = (getgenv and getgenv()) or _G
 if env.__Nulladonis then return end
@@ -26,9 +12,22 @@ local LogService = game:GetService("LogService")
 local lp = Players.LocalPlayer
 local ncc = newcclosure or function(f) return f end
 
+local function clog(msg)
+	local line = string.format("[Nulladonis %s] %s", os.date("%H:%M:%S"), tostring(msg))
+	env.__AscentCrashLog = env.__AscentCrashLog or {}
+	local log = env.__AscentCrashLog
+	log[#log + 1] = line
+	if #log > 100 then table.remove(log, 1) end
+	pcall(function()
+		if writefile then writefile("AscentCrashLog.txt", table.concat(log, "\n")) end
+	end)
+	if DEBUG then print(line) end
+end
+
 pcall(function()
 	if hookfunction and lp and type(lp.Kick) == "function" then
 		hookfunction(lp.Kick, ncc(function() end))
+		clog("Kick hooked")
 	end
 end)
 
@@ -41,22 +40,17 @@ local function silenceLog()
 end
 pcall(silenceLog)
 
--- Shared, rate-limited getgc(true) cache. Any of Nulladonis/quietroom/Ascent
--- calling this within `maxAge` seconds of each other gets the same list
--- instead of re-walking the whole VM heap again. 5s window comfortably
--- covers the few HttpGet yields between this file loading and Ascent's
--- neuter() pass running.
 env.__GCScan = env.__GCScan or { list = nil, time = 0 }
 local function sharedGC(maxAge)
 	if not getgc then return nil end
 	local now = os.clock()
 	local cache = env.__GCScan
-	if cache.list and (now - cache.time) < (maxAge or 5) then
-		return cache.list
-	end
+	if cache.list and (now - cache.time) < (maxAge or 5) then return cache.list end
+	local t0 = os.clock()
 	local ok, list = pcall(getgc, true)
-	if not ok then return nil end
+	if not ok then clog("getgc failed: " .. tostring(list)); return nil end
 	cache.list, cache.time = list, now
+	clog(string.format("getgc %d objs in %.3fs", #list, os.clock() - t0))
 	return list
 end
 
@@ -64,56 +58,53 @@ local function dead() return false end
 local function live(a) if a == "_" then return true end return true end
 
 local function processOne(obj)
-	if type(obj) == "table" then
-		local d = rawget(obj, "Detected")
-		if type(d) == "function" and hookfunction then
-			pcall(hookfunction, d, ncc(live))
-		elseif d ~= nil then
-			obj.Detected = live
-		end
-		local dets = rawget(obj, "Detectors")
-		if type(dets) == "table" then
-			for k, v in pairs(dets) do
-				if type(v) == "function" then dets[k] = dead end
-			end
+	if type(obj) ~= "table" then return end
+	local d = rawget(obj, "Detected")
+	if type(d) == "function" and hookfunction then
+		pcall(hookfunction, d, ncc(live))
+	elseif d ~= nil then
+		obj.Detected = live
+	end
+	local dets = rawget(obj, "Detectors")
+	if type(dets) == "table" then
+		for k, v in pairs(dets) do
+			if type(v) == "function" then dets[k] = dead end
 		end
 	end
 end
 
--- Synchronous, single pass — must complete before Ascent's __namecall
--- hook installs, so no task.wait() here.
-local function softStub()
+-- DEFERRED first neuter — never block inject
+task.spawn(function()
+	task.wait(0.05)
 	local list = sharedGC(5)
 	if not list then return end
-	for _, obj in ipairs(list) do
-		pcall(processOne, obj)
-	end
-end
-pcall(softStub)
-
--- Chunked walk for the background refresh only — nothing time-critical
--- is racing by this point, so spreading it across frames is safe.
-local function chunkedEach(list, fn, perStep)
-	if not list then return end
-	perStep = perStep or 400
 	local n = #list
 	local i = 1
+	local per = 250
 	while i <= n do
-		local stop = math.min(i + perStep - 1, n)
-		for j = i, stop do
-			pcall(fn, list[j])
-		end
+		local stop = math.min(i + per - 1, n)
+		for j = i, stop do pcall(processOne, list[j]) end
 		i = stop + 1
 		if i <= n then task.wait() end
 	end
-end
+	clog("first neuter done")
+	env.__NulladonisReady = true
+end)
 
 task.spawn(function()
 	while task.wait(30) do
 		pcall(silenceLog)
 		local list = sharedGC(1)
-		chunkedEach(list, processOne)
+		if list then
+			local n, i, per = #list, 1, 400
+			while i <= n do
+				local stop = math.min(i + per - 1, n)
+				for j = i, stop do pcall(processOne, list[j]) end
+				i = stop + 1
+				if i <= n then task.wait() end
+			end
+		end
 	end
 end)
 
-if DEBUG then print("[Nulladonis] shield (sync first pass, chunked refresh)") end
+clog("loaded (neuter deferred)")
