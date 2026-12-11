@@ -408,13 +408,22 @@ local function glint(holder, z)
 	return s
 end
 
-local function shine(parent, z, line)
+-- clipped to the holder's own width so a glint travelling past the left/right
+-- edge is cut off there instead of floating outside the panel it belongs to
+-- (that floating spillover was the "glimmering coming off the menu" bug).
+-- enabledFn, when given, additionally gates the whole effect (e.g. "only the
+-- selected tab button glows") on top of the global Glimmer toggle.
+local function shine(parent, z, line, enabledFn)
 	z = z or 20
-	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = false,
+	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = true,
 		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
+	local function active()
+		return Library.Effects.Glimmer and (not enabledFn or enabledFn())
+	end
 	if line ~= false then
 		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0)})
 		fade(top, {{0, 0.75}, {0.5, 0.08}, {1, 0.75}})
+		onFrame(function() top.Visible = active() end)
 	end
 	local spots = {}
 	onFrame(function(t)
@@ -422,9 +431,10 @@ local function shine(parent, z, line)
 		local gap = Library.Effects.GlimmerSpacing
 		local count = math.ceil(holder.AbsoluteSize.X / gap) + 2
 		while #spots < count do table.insert(spots, glint(holder, z)) end
+		local on = active()
 		local shift = (t * Library.Effects.GlimmerSpeed) % gap
 		for i, s in ipairs(spots) do
-			s.Visible = Library.Effects.Glimmer
+			s.Visible = on
 			s.Position = UDim2.fromOffset(math.floor((i - 1) * gap + shift - 56), 0)
 		end
 	end)
@@ -2086,7 +2096,7 @@ function Library:CreateWindow(config)
 		opts = opts or {}
 		local tab = {Index = #self.Tabs + 1, Columns = {}, Fixed = {Left = {}, Right = {}}, Right = opts.Right == true}
 		tab.Button = button(tabBar, nil, {ZIndex = 4})
-		shine(tab.Button, 5, true)
+		shine(tab.Button, 5, true, function() return window.Current == tab end)
 		local over = false
 		local text, apply = label(tab.Button, tabName, function()
 			if window.Current == tab then return Theme.Text end
@@ -2243,6 +2253,7 @@ function Library:CreateWindow(config)
 	---------------- watermark
 	local mark = button(root, "Background", {Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(160, 22), Visible = false, ZIndex = 2})
 	cap(mark, 22, "Background")
+	shine(mark, 3)
 	local markText = label(mark, "", "Unselected", {Position = UDim2.fromOffset(8, 0), RichText = true, ZIndex = 2})
 	paint(markText, "TextColor3", function() return Theme.Unselected:Lerp(Theme.Text, 0.45) end)
 	makeMovable(mark, mark)
@@ -2280,6 +2291,7 @@ function Library:CreateWindow(config)
 		AutomaticSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 3})
 	local head = button(binds, "Background", {Size = UDim2.fromOffset(math.ceil(textWidth("Keybinds", Library.TitleSize).X) + 18, 22), ZIndex = 2})
 	cap(head, 22, "Background")
+	shine(head, 3)
 	label(head, "Keybinds", "Text", {Position = UDim2.fromOffset(8, 0), Font = Enum.Font.GothamBold, TextSize = Library.TitleSize, ZIndex = 2})
 	local rows = frame(binds, "Background", {Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y})
 	list(rows)
