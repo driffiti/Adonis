@@ -2124,7 +2124,6 @@ function Library:CreateWindow(config)
 			local box = frame(columns[opts.Side or "Left"], "Section", {Size = UDim2.new(1, 0, 0, fixed or 0), LayoutOrder = order(),
 				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y, ClipsDescendants = false})
 			stroke(box)
-			shine(box, 6, false)
 			if fixed then
 				local sections = tab.Fixed[opts.Side or "Left"]
 				table.insert(sections, {box = box, base = fixed})
@@ -2244,7 +2243,6 @@ function Library:CreateWindow(config)
 	---------------- watermark
 	local mark = button(root, "Background", {Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(160, 22), Visible = false, ZIndex = 2})
 	cap(mark, 22, "Background")
-	shine(mark, 25)
 	local markText = label(mark, "", "Unselected", {Position = UDim2.fromOffset(8, 0), RichText = true, ZIndex = 2})
 	paint(markText, "TextColor3", function() return Theme.Unselected:Lerp(Theme.Text, 0.45) end)
 	makeMovable(mark, mark)
@@ -2282,7 +2280,6 @@ function Library:CreateWindow(config)
 		AutomaticSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 3})
 	local head = button(binds, "Background", {Size = UDim2.fromOffset(math.ceil(textWidth("Keybinds", Library.TitleSize).X) + 18, 22), ZIndex = 2})
 	cap(head, 22, "Background")
-	shine(head, 25)
 	label(head, "Keybinds", "Text", {Position = UDim2.fromOffset(8, 0), Font = Enum.Font.GothamBold, TextSize = Library.TitleSize, ZIndex = 2})
 	local rows = frame(binds, "Background", {Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y})
 	list(rows)
