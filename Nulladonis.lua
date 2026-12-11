@@ -108,36 +108,7 @@ end
 local function installDetectedHook()
 	local det = findDetected()
 	if not det or not hfn then return false end
-
-	-- cache debug.info identity so TableCheck / self-check still pass
-	local cached = {}
-	pcall(function()
-		cached.n = debug.info(det, "n")
-		cached.s = debug.info(det, "s")
-		cached.l = debug.info(det, "l")
-		cached.a = select(1, debug.info(det, "a"))
-		cached.f = det
-	end)
-
-	-- spoof debug.info when asked about Detected
-	if hfn and debug and debug.info then
-		local oldInfo
-		oldInfo = hfn(debug.info, ncc(function(f, what, ...)
-			if f == det or f == DetectedRef then
-				if what == "n" then return cached.n or "" end
-				if what == "s" then return cached.s or "[C]" end
-				if what == "l" then return cached.l or -1 end
-				if what == "a" then return cached.a or 3, false end
-				if what == "f" then return det end
-				if what == "nsl" or what == "slanf" or what == "slan" then
-					return cached.n or "", cached.s or "[C]", cached.l or -1
-				end
-			end
-			return oldInfo(f, what, ...)
-		end))
-	end
-
-	-- in-place hook: arity 3, returns true on "_" (liveness), else silence
+	-- in-place only — do NOT hook debug.info globally (that freezes games)
 	hfn(det, ncc(function(action, info, nocrash)
 		if action == "_" then return true end
 		return true
@@ -252,18 +223,14 @@ end)
 
 -- refresh Detected + tables; Adonis may rebuild after load
 task.spawn(function()
-	while task.wait(5) do
+	-- rare refresh only — getgc(true) every few seconds freezes busy servers
+	while task.wait(20) do
 		if not env.__NulladonisDetectedHooked then
-			if pcall(installDetectedHook) then env.__NulladonisDetectedHooked = true end
+			pcall(function()
+				if installDetectedHook() then env.__NulladonisDetectedHooked = true end
+			end)
 		end
 		pcall(neuterTables)
-		pcall(function()
-			if getconnections then
-				for _, c in ipairs(getconnections(LogService.MessageOut)) do
-					pcall(function() c:Disable() end)
-				end
-			end
-		end)
 	end
 end)
 
