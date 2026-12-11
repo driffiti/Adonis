@@ -2088,21 +2088,28 @@ function Library:CreateWindow(config)
 		closePopups()
 		self.Current = tab
 		local direction = if old and tab.Index < old.Index then -1 else 1
-		-- outgoing page slides + fades, incoming slides from the opposite side
+		-- outgoing page slides out, fades and shrinks slightly; incoming slides in
+		-- from the opposite side with a fade-in and a small overshoot scale pop
 		if old then
-			for i, col in ipairs(old.Columns) do
+			for _, col in ipairs(old.Columns) do
 				local home = col.Home
-				glide(col.Frame, "Position", home + UDim2.fromOffset(-direction * 70, 0), 14)
+				glide(col.Frame, "Position", home + UDim2.fromOffset(-direction * 36, 0), 22)
+				tween(col.Frame, {GroupTransparency = 1}, 0.14, Enum.EasingStyle.Quad)
+				if col.Scale then tween(col.Scale, {Scale = 0.96}, 0.14, Enum.EasingStyle.Quad) end
 			end
-			task.delay(0.08, function()
+			task.delay(0.14, function()
 				if self.Current ~= old then old.Page.Visible = false end
 			end)
 		end
 		tab.Page.Visible = true
 		for i, col in ipairs(tab.Columns) do
 			local home = col.Home
-			set(col.Frame, "Position", home + UDim2.fromOffset(direction * 70, 10))
-			glide(col.Frame, "Position", home, if i == 1 then 16 else 12)
+			set(col.Frame, "Position", home + UDim2.fromOffset(direction * 40, 0))
+			col.Frame.GroupTransparency = 1
+			if col.Scale then col.Scale.Scale = 0.94 end
+			glide(col.Frame, "Position", home, if i == 1 then 20 else 16)
+			tween(col.Frame, {GroupTransparency = 0}, 0.22, Enum.EasingStyle.Quad)
+			if col.Scale then tween(col.Scale, {Scale = 1}, 0.32, Enum.EasingStyle.Back) end
 		end
 		local x, w = tabBounds(tab.Index, #self.Tabs)
 		glide(indicator, "Position", UDim2.fromOffset(x, 0), 18)
@@ -2136,12 +2143,15 @@ function Library:CreateWindow(config)
 		for i, side in ipairs({"Left", "Right"}) do
 			-- 1px wider than the sections so their outlines are not clipped
 			local home = UDim2.new((i - 1) / 2, if i == 1 then 7 else 3, 0, 7)
+			-- CanvasGroup wrapper so the column can fade (GroupTransparency) and scale-pop as one unit
+			local wrap = new("CanvasGroup", {BackgroundTransparency = 1, Position = home, Size = UDim2.new(0.5, -10, 1, -14)}, tab.Page)
+			local scale = new("UIScale", {}, wrap)
 			local col = new("ScrollingFrame", {BackgroundTransparency = 1, ScrollBarThickness = 0, CanvasSize = UDim2.new(),
-				AutomaticCanvasSize = Enum.AutomaticSize.Y, Position = home, Size = UDim2.new(0.5, -10, 1, -14)}, tab.Page)
+				AutomaticCanvasSize = Enum.AutomaticSize.Y, Position = UDim2.new(), Size = UDim2.fromScale(1, 1)}, wrap)
 			list(col, 8)
 			pad(col, 1, 1, 1, 1)
 			columns[side] = col
-			tab.Columns[i] = {Frame = col, Home = home}
+			tab.Columns[i] = {Frame = wrap, Home = home, Scale = scale}
 		end
 		table.insert(self.Tabs, tab)
 		layoutTabs()
