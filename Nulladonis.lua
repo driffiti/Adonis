@@ -1,27 +1,19 @@
 -- language: Luau, file: Nulladonis.lua
--- Soft Adonis shield. Kick + log first. getgc neuter is DEFERRED so inject
--- does not freeze on large heaps. Ascent installs namecall after one frame.
-
+-- SYNCHRONOUS Detected/Detectors neuter before any script installs __namecall.
 local env = (getgenv and getgenv()) or _G
 if env.__Nulladonis then return end
 env.__Nulladonis = true
-local DEBUG = env.__AscentDebug == true
 
-local Players = game:GetService("Players")
-local LogService = game:GetService("LogService")
-local lp = Players.LocalPlayer
 local ncc = newcclosure or function(f) return f end
+local lp = game:GetService("Players").LocalPlayer
+local live = function(a) if a == "_" then return true end return true end
+local dead = function() return false end
 
 local function clog(msg)
-	local line = string.format("[Nulladonis %s] %s", os.date("%H:%M:%S"), tostring(msg))
 	env.__AscentCrashLog = env.__AscentCrashLog or {}
-	local log = env.__AscentCrashLog
-	log[#log + 1] = line
-	if #log > 100 then table.remove(log, 1) end
-	pcall(function()
-		if writefile then writefile("AscentCrashLog.txt", table.concat(log, "\n")) end
-	end)
-	if DEBUG then print(line) end
+	local line = string.format("[Nulladonis %s] %s", os.date("%H:%M:%S"), tostring(msg))
+	env.__AscentCrashLog[#env.__AscentCrashLog+1] = line
+	pcall(function() if writefile then writefile("AscentCrashLog.txt", table.concat(env.__AscentCrashLog, "\n")) end end)
 end
 
 pcall(function()
@@ -31,80 +23,65 @@ pcall(function()
 	end
 end)
 
-local function silenceLog()
-	if not getconnections then return end
-	for _, c in ipairs(getconnections(LogService.MessageOut)) do
-		pcall(function() c:Disable() end)
-		pcall(function() c:Disconnect() end)
+pcall(function()
+	local LS = game:GetService("LogService")
+	if getconnections then
+		for _, c in ipairs(getconnections(LS.MessageOut)) do pcall(function() c:Disable() end) end
 	end
-end
-pcall(silenceLog)
-
-env.__GCScan = env.__GCScan or { list = nil, time = 0 }
-local function sharedGC(maxAge)
-	if not getgc then return nil end
-	local now = os.clock()
-	local cache = env.__GCScan
-	if cache.list and (now - cache.time) < (maxAge or 5) then return cache.list end
-	local t0 = os.clock()
-	local ok, list = pcall(getgc, true)
-	if not ok then clog("getgc failed: " .. tostring(list)); return nil end
-	cache.list, cache.time = list, now
-	clog(string.format("getgc %d objs in %.3fs", #list, os.clock() - t0))
-	return list
-end
-
-local function dead() return false end
-local function live(a) if a == "_" then return true end return true end
-
-local function processOne(obj)
-	if type(obj) ~= "table" then return end
-	local d = rawget(obj, "Detected")
-	if type(d) == "function" and hookfunction then
-		pcall(hookfunction, d, ncc(live))
-	elseif d ~= nil then
-		obj.Detected = live
-	end
-	local dets = rawget(obj, "Detectors")
-	if type(dets) == "table" then
-		for k, v in pairs(dets) do
-			if type(v) == "function" then dets[k] = dead end
-		end
-	end
-end
-
--- DEFERRED first neuter — never block inject
-task.spawn(function()
-	task.wait(0.05)
-	local list = sharedGC(5)
-	if not list then return end
-	local n = #list
-	local i = 1
-	local per = 250
-	while i <= n do
-		local stop = math.min(i + per - 1, n)
-		for j = i, stop do pcall(processOne, list[j]) end
-		i = stop + 1
-		if i <= n then task.wait() end
-	end
-	clog("first neuter done")
-	env.__NulladonisReady = true
 end)
 
-task.spawn(function()
-	while task.wait(30) do
-		pcall(silenceLog)
-		local list = sharedGC(1)
-		if list then
-			local n, i, per = #list, 1, 400
-			while i <= n do
-				local stop = math.min(i + per - 1, n)
-				for j = i, stop do pcall(processOne, list[j]) end
-				i = stop + 1
-				if i <= n then task.wait() end
+local function neuterList(list)
+	for i = 1, #list do
+		local obj = list[i]
+		if type(obj) == "table" then
+			local d = rawget(obj, "Detected")
+			if type(d) == "function" and hookfunction then
+				pcall(hookfunction, d, ncc(live))
+			elseif d ~= nil then
+				pcall(function() obj.Detected = live end)
+			end
+			local dets = rawget(obj, "Detectors") or rawget(obj, "Detections")
+			if type(dets) == "table" then
+				for k, v in pairs(dets) do
+					if type(v) == "function" then dets[k] = dead
+					elseif type(v) == "table" then
+						if type(rawget(v, "Run")) == "function" then v.Run = dead end
+						rawset(v, "Enabled", false)
+					end
+				end
+			end
+			for _, key in ipairs({
+				"namecallInstance", "NamecallInstance", "indexInstance", "IndexInstance",
+				"IndexInstanceDetector", "namecall", "Namecall",
+			}) do
+				local v = rawget(obj, key)
+				if type(v) == "function" then pcall(function() obj[key] = dead end)
+				elseif type(v) == "table" then
+					rawset(v, "Enabled", false)
+					if type(rawget(v, "Run")) == "function" then v.Run = dead end
+				end
 			end
 		end
 	end
-end)
+end
 
-clog("loaded (neuter deferred)")
+if getgc then
+	local t0 = os.clock()
+	local ok, list = pcall(getgc, true)
+	if ok then
+		neuterList(list)
+		clog(string.format("sync neuter %d objs in %.3fs", #list, os.clock() - t0))
+	end
+end
+env.__AscentShieldReady = true
+env.__NulladonisReady = true
+clog("ready (sync)")
+
+task.spawn(function()
+	while task.wait(25) do
+		if getgc then
+			local ok, list = pcall(getgc, true)
+			if ok then neuterList(list) end
+		end
+	end
+end)
