@@ -1,12 +1,17 @@
 -- language: Luau, file: Nulladonis.lua, target: Roblox client
--- Adonis soft shield, IndexInstanceDetector safe.
+-- Soft Adonis shield. IndexInstanceDetector-safe.
 -- load BEFORE other scripts:
---   loadstring(game:HttpGet("https://raw.githubusercontent.com/driffiti/Adonis/main/Nulladonis.lua"))()
+--   loadstring(game:HttpGet("https://raw.githubusercontent.com/driffiti/Adonis/refs/heads/main/Nulladonis.lua"))()
 --
--- Rules that stop freezes / 267 / indexinstancedetector:
---   * never hook Instance.__index (that is what IndexInstanceDetector watches)
---   * never Destroy / Disable Adonis LocalScripts (server sees missing keepalive → 267)
---   * never drop every Adonis remote (same)
+-- Error 267 "Adonis :: Communication following disconnect" is the server
+-- ClientTimeout: client.LastUpdate stops advancing because ClientCheck /
+-- ClientLoaded never reach the server, or Adonis client scripts were
+-- Destroy/Disabled so the keepalive loop dies.
+--
+-- Rules that stop freezes / 267 / IndexInstanceDetector:
+--   * never hook Instance.__index
+--   * never Destroy / Disable Adonis LocalScripts (keepalive lives there)
+--   * never drop ClientCheck / ClientLoaded / Ping / keepalive remotes
 --   * only swallow detection / kick / ban payloads on FireServer
 --   * soft-stub GC detector tables; Kick via hookfunction when available
 
@@ -33,13 +38,18 @@ pcall(function()
 end)
 
 -- ── namecall: Kick + selective detection drops only ─────────────────────────
--- Do not touch __index. Do not blanket-drop under Adonis parents.
+-- Keepalive / heartbeat words must NEVER be dropped or 267 fires.
 local DROP = {
 	detect = true, detected = true, detection = true,
 	kick = true, ban = true, crash = true, punish = true,
 	exploit = true, cheater = true, cheat = true,
-	clientcheck = true, anticheat = true,
-	indexinstance = true, indexinstancedetector = true,
+	anticheat = true, indexinstance = true, indexinstancedetector = true,
+	tamper = true, antispy = true, antiidle = true,
+}
+local KEEP = {
+	clientcheck = true, clientloaded = true, ping = true,
+	keepalive = true, uikeepalive = true, heartbeat = true,
+	givereturn = true, getreturn = true, sessiondata = true,
 }
 
 local function matchesWord(s, w)
@@ -47,22 +57,31 @@ local function matchesWord(s, w)
 end
 
 local function payloadLooksDetect(args)
+	-- first string arg often is the command name
 	for i = 1, math.min(#args, 6) do
 		local a = args[i]
 		if type(a) == "string" then
 			local s = lower(a)
+			for w in pairs(KEEP) do
+				if matchesWord(s, w) or s == w then return false end
+			end
 			for w in pairs(DROP) do
 				if matchesWord(s, w) then return true end
 			end
 		elseif type(a) == "table" then
 			local mode = lower(a.Mode or a.mode or a.Command or a.command or a.Action or a.action or a.Name or a.name)
+			for w in pairs(KEEP) do
+				if matchesWord(mode, w) or mode == w then return false end
+			end
 			for w in pairs(DROP) do
 				if matchesWord(mode, w) then return true end
 			end
-			-- nested string scan (shallow)
 			for _, v in pairs(a) do
 				if type(v) == "string" then
 					local s = lower(v)
+					for w in pairs(KEEP) do
+						if matchesWord(s, w) or s == w then return false end
+					end
 					for w in pairs(DROP) do
 						if matchesWord(s, w) then return true end
 					end
@@ -121,7 +140,10 @@ local function stubDetectors()
 								or lk:find("index", 1, true)
 								or lk:find("hook", 1, true)
 								or lk:find("log", 1, true) then
-								obj[k] = function() return false end
+								-- keep anything that looks like a keepalive probe
+								if not (lk:find("client", 1, true) or lk:find("ping", 1, true) or lk:find("alive", 1, true)) then
+									obj[k] = function() return false end
+								end
 							end
 						elseif v == true and type(k) == "string" then
 							local lk = lower(k)
@@ -142,7 +164,6 @@ local function stubDetectors()
 end
 
 stubDetectors()
--- light refresh; not a tight destroy-loop
 task.spawn(function()
 	while task.wait(2.5) do
 		pcall(stubDetectors)
@@ -156,4 +177,4 @@ task.spawn(function()
 	end
 end)
 
-if DEBUG then print("[Nulladonis] soft shield active") end
+if DEBUG then print("[Nulladonis] soft shield active — keepalive remotes left alone") end

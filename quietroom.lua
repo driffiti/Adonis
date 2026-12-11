@@ -1,6 +1,5 @@
 -- language: Luau, file: quietroom.lua, target: Roblox client (Adonis client neutralizer)
--- *Adonis client detections live in LocalScripts + a getgc detector table and LogService.MessageOut.
---  Killing the local scripts without stubbing the detector table just respawns the check.*
+-- Soft shield twin of Nulladonis. Never Destroy/Disable Adonis scripts (Error 267).
 -- load: loadstring(game:HttpGet("https://raw.githubusercontent.com/whosnetworph/Ascent/main/quietroom.lua"))()
 
 local Players = game:GetService("Players")
@@ -15,15 +14,9 @@ local function lowerName(o)
 	return ok and n or ""
 end
 
--- Kick is the client-side door Adonis uses after a detection.
 pcall(function()
 	if hookfunction and newcclosure then
-		local ok, old = pcall(hookfunction, lp.Kick, newcclosure(function()
-			return nil
-		end))
-		if not ok then
-			-- some executors only expose hookfunction on functions, not methods
-		end
+		pcall(hookfunction, lp.Kick, newcclosure(function() return nil end))
 		local kick = lp.Kick
 		if type(kick) == "function" then
 			pcall(hookfunction, kick, newcclosure(function() return nil end))
@@ -31,8 +24,8 @@ pcall(function()
 	end
 end)
 
--- Swallow detection remotes. Real gameplay remotes (MainGameEvent / ShootGun) are left alone.
-local DROP_KEYS = { "kick", "ban", "crash", "detect", "exploit", "cheat", "punish" }
+local DROP_KEYS = { "kick", "ban", "crash", "detect", "exploit", "cheat", "punish", "tamper" }
+local KEEP_KEYS = { "clientcheck", "clientloaded", "ping", "keepalive", "uikeepalive", "heartbeat", "givereturn", "getreturn" }
 local function matchesWord(blob, word)
 	return blob:find("%f[%a]" .. word .. "%f[%A]") ~= nil
 end
@@ -45,6 +38,9 @@ local function shouldDropRemote(self, args)
 	local blob = ""
 	for i = 1, math.min(#args, 6) do
 		blob = blob .. " " .. tostring(args[i]):lower()
+	end
+	for _, k in ipairs(KEEP_KEYS) do
+		if matchesWord(blob, k) then return false end
 	end
 	for _, k in ipairs(DROP_KEYS) do
 		if matchesWord(blob, k) then return true end
@@ -69,7 +65,6 @@ if hookmetamethod and newcclosure and getnamecallmethod then
 	end))
 end
 
--- Adonis hooks LogService.MessageOut to read executor warnings.
 pcall(function()
 	if getconnections then
 		for _, c in ipairs(getconnections(LogService.MessageOut)) do
@@ -78,13 +73,6 @@ pcall(function()
 		end
 	end
 end)
-
--- NOTE: this used to also Destroy/Disable Adonis's client LocalScripts and
--- ScreenGuis (neuter/sweep). That kills the keepalive the server expects back
--- from the client, and Adonis reads the silence as a dropped session → kicks
--- with "Communication following disconnect" (Error 267). Nothing below
--- destroys or disables an Adonis instance anymore — only namecall swallow,
--- GC detector stubbing, and log silencing, all soft and reversible.
 
 local function stubDetectors()
 	if not getgc then return end
@@ -99,7 +87,10 @@ local function stubDetectors()
 				if hit then
 					for k, v in pairs(obj) do
 						if type(v) == "function" then
-							obj[k] = function() return false end
+							local lk = tostring(k):lower()
+							if not (lk:find("client", 1, true) or lk:find("ping", 1, true) or lk:find("alive", 1, true)) then
+								obj[k] = function() return false end
+							end
 						elseif v == true and type(k) == "string" then
 							local lk = k:lower()
 							if lk:find("detect", 1, true) or lk:find("check", 1, true) or lk:find("anti", 1, true) then
@@ -130,5 +121,5 @@ task.spawn(function()
 	end
 end)
 
-if DEBUG then warn("[Quietroom] client detectors stubbed") end
+if DEBUG then warn("[Quietroom] soft shield active") end
 return true

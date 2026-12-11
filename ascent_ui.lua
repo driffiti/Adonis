@@ -393,37 +393,21 @@ local function onScreen(o)
 	return o ~= nil
 end
 
--- a soft glint made of 1px strips, centred on the line itself so it reads as
--- one moving bright spot on a line, not a separate floating glow
+-- one bright dash that rides the top edge. tall blobs were drawing above the window.
 local function glint(holder, z)
-	local s = frame(holder, nil, {Size = UDim2.fromOffset(56, 15), ZIndex = z})
-	for dy = 0, 4 do
-		local strength = math.exp(-(dy * dy) / 3.2) * 0.95
-		local width = math.floor(12 + 14 * strength) * 2
-		local strip = frame(s, "Shine", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, dy),
-			Size = UDim2.fromOffset(width, 1), ZIndex = z})
-		local peak = 1 - 0.9 * strength
-		fade(strip, {{0, 1}, {0.18, 1 - (1 - peak) * 0.5}, {0.5, peak}, {0.82, 1 - (1 - peak) * 0.5}, {1, 1}})
-	end
+	local s = frame(holder, nil, {Size = UDim2.fromOffset(42, 2), ZIndex = z})
+	local strip = frame(s, "Shine", {Size = UDim2.fromOffset(42, 2), ZIndex = z})
+	fade(strip, {{0, 1}, {0.5, 0.05}, {1, 1}})
 	return s
 end
 
--- clipped to the holder's own width so a glint travelling past the left/right
--- edge is cut off there instead of floating outside the panel it belongs to
--- (that floating spillover was the "glimmering coming off the menu" bug).
--- enabledFn, when given, additionally gates the whole effect (e.g. "only the
--- selected tab button glows") on top of the global Glimmer toggle.
-local function shine(parent, z, line, enabledFn)
+local function shine(parent, z, line)
 	z = z or 20
 	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = true,
-		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
-	local function active()
-		return Library.Effects.Glimmer and (not enabledFn or enabledFn())
-	end
+		Size = UDim2.new(1, 0, 0, 3), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
 	if line ~= false then
-		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0)})
-		fade(top, {{0, 0.75}, {0.5, 0.08}, {1, 0.75}})
-		onFrame(function() top.Visible = active() end)
+		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0), ZIndex = z + 1})
+		fade(top, {{0, 0.55}, {0.5, 0}, {1, 0.55}})
 	end
 	local spots = {}
 	onFrame(function(t)
@@ -431,15 +415,13 @@ local function shine(parent, z, line, enabledFn)
 		local gap = Library.Effects.GlimmerSpacing
 		local count = math.ceil(holder.AbsoluteSize.X / gap) + 2
 		while #spots < count do table.insert(spots, glint(holder, z)) end
-		local on = active()
 		local shift = (t * Library.Effects.GlimmerSpeed) % gap
 		for i, s in ipairs(spots) do
-			s.Visible = on
-			s.Position = UDim2.fromOffset(math.floor((i - 1) * gap + shift - 56), 0)
+			s.Visible = Library.Effects.Glimmer
+			s.Position = UDim2.fromOffset(math.floor((i - 1) * gap + shift - 42), 0)
 		end
 	end)
 end
-Library._shine = shine
 
 -- rounded tab shape: the glowing top edge bends down round both corners and fades away
 -- carefully sized so the side lines meet the page border with no overhang
@@ -1626,7 +1608,7 @@ local function segmentDistance(x, y, a, b)
 	return math.sqrt((x - a.X - dx * t) ^ 2 + (y - a.Y - dy * t) ^ 2)
 end
 
--- fill only, no dark outline
+-- fill only — no dark outline (menu cursor is the default arrow, borderless)
 local function pointer(shape)
 	local a, b, c = Vector2.new(0.5, 0.5), Vector2.new(16.5, 6.5), Vector2.new(6.5, 16.5)
 	for py = 0, 16 do
@@ -1806,15 +1788,37 @@ local function playerList(tab, opts)
 		local text = spectateButton:FindFirstChildOfClass("TextLabel")
 		text.Text = if spectated and spectated == selected then "Stop Spectating" else "Spectate"
 	end
+	local _savedCamType = nil
 	local function spectate(p)
 		if p == me then p = nil end
 		if p and not humanoidOf(p) then
 			Library:Notify({Text = p.DisplayName .. " has no character"})
 			p = nil
 		end
-		spectated = p
-		local subject = humanoidOf(p or me)
-		if subject then workspace.CurrentCamera.CameraSubject = subject end
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		if p then
+			if not _savedCamType then _savedCamType = cam.CameraType end
+			cam.CameraType = Enum.CameraType.Custom
+			local subject = humanoidOf(p)
+			if subject then
+				cam.CameraSubject = subject
+			else
+				local hrp = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if hrp then cam.CameraSubject = hrp end
+			end
+			spectated = p
+		else
+			spectated = nil
+			local subject = humanoidOf(me)
+			if subject then cam.CameraSubject = subject end
+			if _savedCamType then
+				cam.CameraType = _savedCamType
+				_savedCamType = nil
+			else
+				cam.CameraType = Enum.CameraType.Custom
+			end
+		end
 		refreshSpectate()
 	end
 	local function teleport(p)
@@ -2079,16 +2083,25 @@ function Library:CreateWindow(config)
 		closePopups()
 		self.Current = tab
 		local direction = if old and tab.Index < old.Index then -1 else 1
-		if old then old.Page.Visible = false end
+		-- outgoing page slides + fades, incoming slides from the opposite side
+		if old then
+			for i, col in ipairs(old.Columns) do
+				local home = col.Home
+				glide(col.Frame, "Position", home + UDim2.fromOffset(-direction * 70, 0), 14)
+			end
+			task.delay(0.08, function()
+				if self.Current ~= old then old.Page.Visible = false end
+			end)
+		end
 		tab.Page.Visible = true
 		for i, col in ipairs(tab.Columns) do
 			local home = col.Home
-			set(col.Frame, "Position", home + UDim2.fromOffset(direction * 50, 8))
-			glide(col.Frame, "Position", home, if i == 1 then 15 else 11)
+			set(col.Frame, "Position", home + UDim2.fromOffset(direction * 70, 10))
+			glide(col.Frame, "Position", home, if i == 1 then 16 else 12)
 		end
 		local x, w = tabBounds(tab.Index, #self.Tabs)
-		glide(indicator, "Position", UDim2.fromOffset(x, 0), 17)
-		glide(indicator, "Size", UDim2.fromOffset(w, 20), 17)
+		glide(indicator, "Position", UDim2.fromOffset(x, 0), 18)
+		glide(indicator, "Size", UDim2.fromOffset(w, 20), 18)
 		for _, t in ipairs(self.Tabs) do t.Apply() end
 	end
 
@@ -2096,7 +2109,6 @@ function Library:CreateWindow(config)
 		opts = opts or {}
 		local tab = {Index = #self.Tabs + 1, Columns = {}, Fixed = {Left = {}, Right = {}}, Right = opts.Right == true}
 		tab.Button = button(tabBar, nil, {ZIndex = 4})
-		shine(tab.Button, 5, true, function() return window.Current == tab end)
 		local over = false
 		local text, apply = label(tab.Button, tabName, function()
 			if window.Current == tab then return Theme.Text end
@@ -2134,6 +2146,7 @@ function Library:CreateWindow(config)
 			local box = frame(columns[opts.Side or "Left"], "Section", {Size = UDim2.new(1, 0, 0, fixed or 0), LayoutOrder = order(),
 				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y, ClipsDescendants = false})
 			stroke(box)
+			shine(box, 6, false)
 			if fixed then
 				local sections = tab.Fixed[opts.Side or "Left"]
 				table.insert(sections, {box = box, base = fixed})
@@ -2253,7 +2266,7 @@ function Library:CreateWindow(config)
 	---------------- watermark
 	local mark = button(root, "Background", {Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(160, 22), Visible = false, ZIndex = 2})
 	cap(mark, 22, "Background")
-	shine(mark, 3)
+	shine(mark, 25)
 	local markText = label(mark, "", "Unselected", {Position = UDim2.fromOffset(8, 0), RichText = true, ZIndex = 2})
 	paint(markText, "TextColor3", function() return Theme.Unselected:Lerp(Theme.Text, 0.45) end)
 	makeMovable(mark, mark)
@@ -2291,7 +2304,7 @@ function Library:CreateWindow(config)
 		AutomaticSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 3})
 	local head = button(binds, "Background", {Size = UDim2.fromOffset(math.ceil(textWidth("Keybinds", Library.TitleSize).X) + 18, 22), ZIndex = 2})
 	cap(head, 22, "Background")
-	shine(head, 3)
+	shine(head, 25)
 	label(head, "Keybinds", "Text", {Position = UDim2.fromOffset(8, 0), Font = Enum.Font.GothamBold, TextSize = Library.TitleSize, ZIndex = 2})
 	local rows = frame(binds, "Background", {Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y})
 	list(rows)
