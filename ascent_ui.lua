@@ -401,13 +401,17 @@ local function glint(holder, z)
 	return s
 end
 
-local function shine(parent, z, line)
+local function shine(parent, z, line, enabledFn)
 	z = z or 20
 	local holder = new("Frame", {BackgroundTransparency = 1, ClipsDescendants = true,
-		Size = UDim2.new(1, 0, 0, 3), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
+		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), ZIndex = z}, parent)
+	local function active()
+		return Library.Effects.Glimmer and (not enabledFn or enabledFn())
+	end
 	if line ~= false then
-		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0), ZIndex = z + 1})
-		fade(top, {{0, 0.55}, {0.5, 0}, {1, 0.55}})
+		local top = frame(holder, "Shine", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 0)})
+		fade(top, {{0, 0.75}, {0.5, 0.08}, {1, 0.75}})
+		onFrame(function() top.Visible = active() end)
 	end
 	local spots = {}
 	onFrame(function(t)
@@ -415,10 +419,11 @@ local function shine(parent, z, line)
 		local gap = Library.Effects.GlimmerSpacing
 		local count = math.ceil(holder.AbsoluteSize.X / gap) + 2
 		while #spots < count do table.insert(spots, glint(holder, z)) end
+		local on = active()
 		local shift = (t * Library.Effects.GlimmerSpeed) % gap
 		for i, s in ipairs(spots) do
-			s.Visible = Library.Effects.Glimmer
-			s.Position = UDim2.fromOffset(math.floor((i - 1) * gap + shift - 42), 0)
+			s.Visible = on
+			s.Position = UDim2.fromOffset(math.floor((i - 1) * gap + shift - 56), 0)
 		end
 	end)
 end
@@ -2109,6 +2114,7 @@ function Library:CreateWindow(config)
 		opts = opts or {}
 		local tab = {Index = #self.Tabs + 1, Columns = {}, Fixed = {Left = {}, Right = {}}, Right = opts.Right == true}
 		tab.Button = button(tabBar, nil, {ZIndex = 4})
+		shine(tab.Button, 5, true, function() return window.Current == tab end)
 		local over = false
 		local text, apply = label(tab.Button, tabName, function()
 			if window.Current == tab then return Theme.Text end
@@ -2146,7 +2152,6 @@ function Library:CreateWindow(config)
 			local box = frame(columns[opts.Side or "Left"], "Section", {Size = UDim2.new(1, 0, 0, fixed or 0), LayoutOrder = order(),
 				AutomaticSize = if fixed then Enum.AutomaticSize.None else Enum.AutomaticSize.Y, ClipsDescendants = false})
 			stroke(box)
-			shine(box, 6, false)
 			if fixed then
 				local sections = tab.Fixed[opts.Side or "Left"]
 				table.insert(sections, {box = box, base = fixed})
