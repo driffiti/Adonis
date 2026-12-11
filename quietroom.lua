@@ -4,24 +4,12 @@
 -- load: loadstring(game:HttpGet("https://raw.githubusercontent.com/whosnetworph/Ascent/main/quietroom.lua"))()
 
 local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
 local LogService = game:GetService("LogService")
 local lp = Players.LocalPlayer
 
 local function lowerName(o)
 	local ok, n = pcall(function() return tostring(o.Name):lower() end)
 	return ok and n or ""
-end
-
-local function looksAdonis(o)
-	local n = lowerName(o)
-	if n == "" then return false end
-	return n:find("adonis", 1, true)
-		or n:find("clientadmin", 1, true)
-		or n:find("adonisclient", 1, true)
-		or n == "ac_client"
-		or n:find("anti-cheat", 1, true)
-		or n:find("anticheat", 1, true)
 end
 
 -- Kick is the client-side door Adonis uses after a detection.
@@ -87,78 +75,56 @@ pcall(function()
 	end
 end)
 
--- Stub detector tables sitting in garbage. Functions become no-ops; bools go false.
-pcall(function()
+-- NOTE: this used to also Destroy/Disable Adonis's client LocalScripts and
+-- ScreenGuis (neuter/sweep). That kills the keepalive the server expects back
+-- from the client, and Adonis reads the silence as a dropped session → kicks
+-- with "Communication following disconnect" (Error 267). Nothing below
+-- destroys or disables an Adonis instance anymore — only namecall swallow,
+-- GC detector stubbing, and log silencing, all soft and reversible.
+
+local function stubDetectors()
 	if not getgc then return end
-	for _, obj in ipairs(getgc(true)) do
-		if type(obj) == "table" then
-			local hit = rawget(obj, "Detected") ~= nil
-				or rawget(obj, "Detect") ~= nil
-				or rawget(obj, "AntiCheat") ~= nil
-				or rawget(obj, "Detection") ~= nil
-				or rawget(obj, "Detectors") ~= nil
-			if hit then
-				for k, v in pairs(obj) do
-					if type(v) == "function" then
-						obj[k] = function() return false end
-					elseif v == true and type(k) == "string" then
-						local lk = k:lower()
-						if lk:find("detect", 1, true) or lk:find("check", 1, true) or lk:find("anti", 1, true) then
-							obj[k] = false
+	pcall(function()
+		for _, obj in ipairs(getgc(true)) do
+			if type(obj) == "table" then
+				local hit = rawget(obj, "Detected") ~= nil
+					or rawget(obj, "Detect") ~= nil
+					or rawget(obj, "AntiCheat") ~= nil
+					or rawget(obj, "Detection") ~= nil
+					or rawget(obj, "Detectors") ~= nil
+				if hit then
+					for k, v in pairs(obj) do
+						if type(v) == "function" then
+							obj[k] = function() return false end
+						elseif v == true and type(k) == "string" then
+							local lk = k:lower()
+							if lk:find("detect", 1, true) or lk:find("check", 1, true) or lk:find("anti", 1, true) then
+								obj[k] = false
+							end
 						end
 					end
-				end
-				if type(rawget(obj, "Detectors")) == "table" then
-					table.clear(obj.Detectors)
+					if type(rawget(obj, "Detectors")) == "table" then
+						table.clear(obj.Detectors)
+					end
 				end
 			end
-		end
-	end
-end)
-
-local function neuter(inst)
-	if not looksAdonis(inst) then return end
-	if inst:IsA("LocalScript") or inst:IsA("Script") then
-		pcall(function() inst.Disabled = true end)
-	end
-	if inst:IsA("ScreenGui") or inst:IsA("LocalScript") or inst:IsA("ModuleScript") or inst:IsA("Folder") then
-		-- keep ReplicatedStorage loader folder so the server doesn't respawn-loop a missing module,
-		-- but kill anything running on the client.
-		if inst:IsDescendantOf(RS) and inst:IsA("Folder") then return end
-		pcall(function() inst:Destroy() end)
-	end
-end
-
-local function sweep(root)
-	if not root then return end
-	pcall(function()
-		for _, d in ipairs(root:GetDescendants()) do
-			neuter(d)
 		end
 	end)
 end
 
+stubDetectors()
 task.spawn(function()
-	while task.wait(1.5) do
+	while task.wait(2.5) do
+		pcall(stubDetectors)
 		pcall(function()
-			local ps = lp:FindFirstChild("PlayerScripts")
-			local pg = lp:FindFirstChild("PlayerGui")
-			sweep(ps)
-			if pg then
-				for _, g in ipairs(pg:GetChildren()) do
-					if looksAdonis(g) then pcall(function() g:Destroy() end) end
-				end
-			end
-			if getnilinstances then
-				for _, d in ipairs(getnilinstances()) do
-					if typeof(d) == "Instance" and looksAdonis(d) and (d:IsA("LocalScript") or d:IsA("ScreenGui")) then
-						pcall(function() d:Destroy() end)
-					end
+			if getconnections then
+				for _, c in ipairs(getconnections(LogService.MessageOut)) do
+					pcall(function() c:Disable() end)
 				end
 			end
 		end)
 	end
 end)
 
-warn("[Quietroom] client detectors stubbed")
+warn("[Quietroom] client detectors stubbed (keepalive left intact — no 267)")
 return true
