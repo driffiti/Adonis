@@ -13,6 +13,7 @@
 local env = (getgenv and getgenv()) or _G
 if env.__Nulladonis then return end
 env.__Nulladonis = true
+local DEBUG = env.__AscentDebug == true
 
 local Players = game:GetService("Players")
 local LogService = game:GetService("LogService")
@@ -37,9 +38,13 @@ local DROP = {
 	detect = true, detected = true, detection = true,
 	kick = true, ban = true, crash = true, punish = true,
 	exploit = true, cheater = true, cheat = true,
-	log = true, clientcheck = true, anticheat = true,
+	clientcheck = true, anticheat = true,
 	indexinstance = true, indexinstancedetector = true,
 }
+
+local function matchesWord(s, w)
+	return s:find("%f[%a]" .. w .. "%f[%A]") ~= nil
+end
 
 local function payloadLooksDetect(args)
 	for i = 1, math.min(#args, 6) do
@@ -47,19 +52,19 @@ local function payloadLooksDetect(args)
 		if type(a) == "string" then
 			local s = lower(a)
 			for w in pairs(DROP) do
-				if s:find(w, 1, true) then return true end
+				if matchesWord(s, w) then return true end
 			end
 		elseif type(a) == "table" then
 			local mode = lower(a.Mode or a.mode or a.Command or a.command or a.Action or a.action or a.Name or a.name)
 			for w in pairs(DROP) do
-				if mode:find(w, 1, true) then return true end
+				if matchesWord(mode, w) then return true end
 			end
 			-- nested string scan (shallow)
 			for _, v in pairs(a) do
 				if type(v) == "string" then
 					local s = lower(v)
 					for w in pairs(DROP) do
-						if s:find(w, 1, true) then return true end
+						if matchesWord(s, w) then return true end
 					end
 				end
 			end
@@ -151,4 +156,4 @@ task.spawn(function()
 	end
 end)
 
-print("[Nulladonis] soft shield — no __index, no script kill, detect payloads only")
+if DEBUG then print("[Nulladonis] soft shield active") end

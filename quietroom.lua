@@ -7,6 +7,9 @@ local Players = game:GetService("Players")
 local LogService = game:GetService("LogService")
 local lp = Players.LocalPlayer
 
+local env = (getgenv and getgenv()) or _G
+local DEBUG = env.__AscentDebug == true
+
 local function lowerName(o)
 	local ok, n = pcall(function() return tostring(o.Name):lower() end)
 	return ok and n or ""
@@ -29,7 +32,10 @@ pcall(function()
 end)
 
 -- Swallow detection remotes. Real gameplay remotes (MainGameEvent / ShootGun) are left alone.
-local DROP_KEYS = { "kick", "ban", "crash", "detect", "exploit", "log", "cheat", "bye", "error" }
+local DROP_KEYS = { "kick", "ban", "crash", "detect", "exploit", "cheat", "punish" }
+local function matchesWord(blob, word)
+	return blob:find("%f[%a]" .. word .. "%f[%A]") ~= nil
+end
 local function shouldDropRemote(self, args)
 	local n = lowerName(self)
 	local parent = ""
@@ -40,12 +46,10 @@ local function shouldDropRemote(self, args)
 	for i = 1, math.min(#args, 6) do
 		blob = blob .. " " .. tostring(args[i]):lower()
 	end
-	if blob == "" or blob == " " then return true end
 	for _, k in ipairs(DROP_KEYS) do
-		if blob:find(k, 1, true) then return true end
+		if matchesWord(blob, k) then return true end
 	end
-	-- unknown Adonis remote traffic is detection, not gameplay
-	return true
+	return false
 end
 
 if hookmetamethod and newcclosure and getnamecallmethod then
@@ -126,5 +130,5 @@ task.spawn(function()
 	end
 end)
 
-warn("[Quietroom] client detectors stubbed (keepalive left intact — no 267)")
+if DEBUG then warn("[Quietroom] client detectors stubbed") end
 return true

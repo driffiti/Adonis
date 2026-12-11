@@ -397,7 +397,7 @@ end
 -- one moving bright spot on a line, not a separate floating glow
 local function glint(holder, z)
 	local s = frame(holder, nil, {Size = UDim2.fromOffset(56, 15), ZIndex = z})
-	for dy = -4, 4 do
+	for dy = 0, 4 do
 		local strength = math.exp(-(dy * dy) / 3.2) * 0.95
 		local width = math.floor(12 + 14 * strength) * 2
 		local strip = frame(s, "Shine", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, dy),
